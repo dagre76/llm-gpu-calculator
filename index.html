@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM GPU calculator — Studio Greco Ingegneria</title>
+<meta name="description" content="Estimate the GPU memory and hardware needed to run an open-weights LLM on your own premises. Runs entirely in the browser.">
+<style>
+:root {
+    --bg-main: #060709; --accent-cyan: #00f0ff; --accent-blue: #0072ff; --accent-glow: rgba(0, 240, 255, 0.12);
+    --text-white: #ffffff; --text-silver: #f8fafc; --text-gray: #a0aec0;
+    --border-soft: rgba(255, 255, 255, 0.08); --border-accent: rgba(0, 240, 255, 0.35);
+    --font-title: system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg-main); color: var(--text-silver); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 56px 24px 40px; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 500; letter-spacing: 0.01em; color: var(--text-white); }
+.lead { color: var(--text-gray); max-width: 46rem; margin: 14px 0 34px; }
+.card-glow { background: rgba(10, 12, 16, 0.6); border: 1px solid var(--border-soft); border-radius: 8px; }
+.fact-label { font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent-cyan); }
+footer { max-width: 1040px; margin: 0 auto; padding: 0 24px 48px; color: var(--text-gray); font-size: 0.85rem; }
+footer a { color: var(--accent-cyan); }
+/* GPU calculator */
+.gpu-calc {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.gc-inputs, .gc-result {
+    padding: 26px 26px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.gc-field { display: flex; flex-direction: column; gap: 8px; }
+.gc-custom { display: flex; flex-direction: column; gap: 18px; }
+.gc-custom[hidden] { display: none; }
+
+.gc-inputs select, .gc-inputs input[type="number"] {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.45);
+    border: 1px solid var(--border-soft);
+    border-radius: 4px;
+    color: var(--text-white);
+    font: inherit;
+    font-size: 0.95rem;
+    padding: 11px 12px;
+}
+
+.gc-inputs select:focus, .gc-inputs input:focus-visible {
+    outline: none;
+    border-color: var(--border-accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.gc-inputs select option { background: #0b0e13; }
+.gc-inputs input[type="range"] { width: 100%; accent-color: var(--accent-cyan); }
+.gc-field output { color: var(--text-white); }
+
+.gc-check { display: flex; align-items: center; gap: 10px; color: var(--text-gray); font-size: 0.92rem; cursor: pointer; }
+.gc-check input { width: 18px; height: 18px; accent-color: var(--accent-cyan); }
+
+.gc-total {
+    font-size: clamp(2.6rem, 6vw, 3.8rem);
+    line-height: 1;
+    color: var(--text-white);
+    margin: -6px 0 0;
+}
+
+.gc-total small { font-size: 0.4em; color: var(--text-gray); letter-spacing: 0.08em; }
+
+.gc-bar {
+    display: flex;
+    height: 10px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.gc-seg { height: 100%; transition: width 0.35s ease; }
+.gc-w { background: var(--accent-cyan); }
+.gc-kv { background: var(--accent-blue); }
+.gc-sys { background: #4a5568; }
+
+.gc-legend { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 0.88rem; color: var(--text-gray); }
+.gc-legend li { display: flex; align-items: center; gap: 10px; }
+.gc-legend b { margin-left: auto; color: var(--text-white); font-weight: 500; }
+.gc-dot { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+
+.gc-list { list-style: none; display: flex; flex-direction: column; border-top: 1px solid var(--border-soft); }
+
+.gc-list li {
+    display: grid;
+    grid-template-columns: 64px 1fr auto;
+    gap: 12px;
+    align-items: baseline;
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 0.92rem;
+    color: var(--text-gray);
+}
+
+.gc-list .gc-n { font-family: var(--font-title); color: var(--text-white); }
+.gc-list .gc-speed { font-family: var(--font-title); font-size: 0.8rem; white-space: nowrap; }
+.gc-list em { font-style: normal; font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent-cyan); margin-left: 6px; }
+.gc-list li.gc-best { color: var(--text-silver); }
+.gc-list li.gc-none { display: block; }
+.gc-note { font-size: 0.8rem; color: var(--text-gray); margin-top: -8px; }
+
+@media (max-width: 860px) {
+    .gpu-calc { grid-template-columns: 1fr; }
+}
+
+
+</style>
+</head>
+<body>
+<main>
+    <h1>How much GPU does your AI need?</h1>
+    <p class="lead">Pick the model, the precision and how many people will use it at once: the calculator estimates memory, hardware and response speed. Everything runs in your browser and no data is sent.</p>
+    <div class="gpu-calc" id="gpu-calc">
+                <form class="gc-inputs card-glow" onsubmit="return false">
+                    <label class="gc-field"><span class="fact-label font-tech text-cyan">Model</span>
+                        <select id="gc-model"><option value="s3">Small · 3–4 billion parameters</option><option value="s8" selected>Medium · 7–9 billion</option><option value="s14">Medium-large · 14 billion</option><option value="s32">Large · 32 billion</option><option value="s70">Very large · 70 billion</option><option value="moe30">MoE · 30 billion (about 3 active)</option><option value="moe120">MoE · 120 billion (about 5 active)</option><option value="moe235">MoE · 235 billion (about 22 active)</option><option value="custom">Custom…</option></select></label>
+                    <div id="gc-custom" class="gc-custom" hidden>
+                        <label class="gc-field"><span class="fact-label font-tech text-cyan">Total parameters (billions)</span>
+                            <input id="gc-params" type="number" min="0.5" max="2000" step="0.1" value="12" inputmode="decimal"></label>
+                        <label class="gc-field"><span class="fact-label font-tech text-cyan">Active parameters (MoE, optional)</span>
+                            <input id="gc-active" type="number" min="0.1" max="2000" step="0.1" placeholder="—" inputmode="decimal"></label>
+                    </div>
+                    <label class="gc-field"><span class="fact-label font-tech text-cyan">Weight precision</span>
+                        <select id="gc-prec"><option value="16">16 bit (BF16) · full quality</option><option value="8">8 bit · nearly lossless</option><option value="6">6 bit</option><option value="5">5 bit</option><option value="4" selected>4 bit · most compact</option></select></label>
+                    <label class="gc-field"><span class="fact-label font-tech text-cyan">Context per conversation</span>
+                        <select id="gc-ctx"><option value="4096">4K token</option><option value="8192" selected>8K token</option><option value="16384">16K token</option><option value="32768">32K token</option><option value="131072">128K token</option></select></label>
+                    <label class="gc-field"><span class="fact-label font-tech text-cyan">Concurrent conversations · <output id="gc-users-out"></output></span>
+                        <input id="gc-users" type="range" min="1" max="64" value="4"></label>
+                    <label class="gc-check"><input id="gc-kv8" type="checkbox"> <span>8-bit KV cache</span></label>
+                </form>
+                <div class="gc-result card-glow" aria-live="polite">
+                    <span class="fact-label font-tech text-cyan">GPU memory needed</span>
+                    <p class="gc-total font-title"><span id="gc-total">—</span> <small>GB</small></p>
+                    <div class="gc-bar" id="gc-bar"></div>
+                    <ul class="gc-legend" id="gc-legend"></ul>
+                    <span class="fact-label font-tech text-cyan">Possible configurations</span>
+                    <ol class="gc-list" id="gc-list"></ol>
+                    <p class="gc-note">Speed is indicative, for a single conversation.</p>
+                </div>
+            </div>
+</main>
+<footer>
+    <p>Indicative, conservative estimates for inference: every conversation is assumed to use its full context. Real figures depend on the model, the inference software and the load.</p>
+    <p>By <a href="https://www.studiogrecoingegneria.it/">Studio Greco Ingegneria</a> · <a href="https://www.studiogrecoingegneria.it/strumenti/calcolatore-gpu-llm/">versione italiana</a> · MIT License</p>
+</footer>
+<script src="gpu.js"></script>
+</body>
+</html>
